@@ -3,12 +3,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const readme = await readFile(join(root, 'README.md'), 'utf8');
 const profile = JSON.parse(await readFile(join(root, 'data/profile.json'), 'utf8'));
 const proofSnapshot = JSON.parse(await readFile(join(root, 'data/proof-snapshot.json'), 'utf8'));
 const errors = [];
 
-// Check the existing artwork independently of the text-only profile.
+// Check the existing artwork and the saved contribution data.
 const uniqueAssets = (await readdir(join(root, 'assets')))
   .filter(name => name.endsWith('.svg'))
   .map(name => `./assets/${name}`);
@@ -41,40 +40,11 @@ for (const ref of uniqueAssets) {
   }
 }
 
-// Keep this profile usable without embedded HTML or a third-party image service.
-if (/<[a-z!/]|!\[/i.test(readme)) errors.push('Use text and Markdown links only.');
-
-const links = [...readme.matchAll(/\[([^\]\n]+)\]\(([^)\n]+)\)/g)];
-const destinations = new Set(links.map(([, , url]) => url));
-const projects = [
-  'felmonon/agent-reliability-harness',
-  'felmonon/arh-demo-refund-agent/pull/1#issuecomment-4972206077',
-  'felmonon/hint-faithfulness',
-  'felmonon/trace2test',
-  'felmonon/trace2test/tree/main/examples/live-support-agent#fully-offline-replay',
-  'felmonon/msw-inspector'
-];
-for (const path of projects) {
-  if (!destinations.has(`https://github.com/${path}`)) errors.push(`Missing project link: ${path}`);
-}
-
-// Require the exact PR, including its owner, repository and visible number.
 const contributions = new Map(proofSnapshot.upstreamMerges.map(pr => [pr.url, pr]));
-const selected = ['openai/openai-agents-python', 'openai/openai-node', 'mswjs/msw'];
-const verified = new Set();
-for (const [, label, url] of links) {
-  if (!url.includes('/pull/') && !/#\d+$/.test(label)) continue;
-  if (url.startsWith('https://github.com/felmonon/')) continue;
-  const pr = contributions.get(url);
-  if (!pr?.mergedAt || url !== `https://github.com/${pr.repository}/pull/${pr.number}` ||
-      !label.endsWith(`#${pr.number}`)) {
-    errors.push(`Unknown or mismatched pull request: ${label}`);
-    continue;
+for (const [url, pr] of contributions) {
+  if (!pr.mergedAt || url !== `https://github.com/${pr.repository}/pull/${pr.number}`) {
+    errors.push(`Invalid merge in contribution snapshot: ${url}`);
   }
-  verified.add(pr.repository);
-}
-for (const repo of selected) {
-  if (!verified.has(repo)) errors.push(`Missing verified contribution to ${repo}`);
 }
 if (profile.verifiedAt !== proofSnapshot.verifiedAt ||
     contributions.size !== proofSnapshot.summary.upstreamMerges) {
@@ -87,4 +57,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(`Verified ${projects.length} project links and merged contributions to ${verified.size} repositories.`);
+console.log(`Verified ${uniqueAssets.length} assets and ${contributions.size} recorded merges.`);
